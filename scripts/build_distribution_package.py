@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,9 +12,24 @@ ROOT = Path(__file__).resolve().parents[1]
 def build(destination: Path) -> Path:
     names = (ROOT / "distribution-files.txt").read_text(encoding="utf-8").splitlines()
     files = []
+    seen = set()
+    root = ROOT.resolve()
     for name in names:
+        relative = PurePosixPath(name)
+        if (not name or name != relative.as_posix() or relative.is_absolute()
+                or any(part in (".", "..") for part in relative.parts)
+                or PureWindowsPath(name).drive or "\\" in name
+                or any(":" in part or part.rstrip(" .") != part
+                       or PureWindowsPath(part).is_reserved() for part in relative.parts)):
+            raise ValueError(f"Invalid package archive name: {name}")
+        key = name.casefold()
+        if key in seen:
+            raise ValueError(f"Duplicate package archive name: {name}")
+        seen.add(key)
         path = ROOT / name
-        if not path.resolve().is_relative_to(ROOT) or path.is_symlink() or not path.is_file():
+        if (not path.resolve().is_relative_to(root) or not path.is_file()
+                or any((ROOT / Path(*relative.parts[:i])).is_symlink()
+                       for i in range(1, len(relative.parts) + 1))):
             raise ValueError(f"Invalid or missing package source: {name}")
         files.append((name, path))
     destination.parent.mkdir(parents=True, exist_ok=True)
